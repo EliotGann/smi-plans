@@ -317,6 +317,10 @@ def acquire_from_spec(spec):
           ]
         }
 
+    A fresh spot at every energy is one axis instead of the last two, with offsets from ``center``
+    (absolute) and ``context`` naming ``piezo_x`` and ``piezo_y``:
+    ``{"type": "energy_path", "values": [...], "x": [...], "y": [...], "center": [x, y]}``.
+
     Device references everywhere are **names**; they are resolved to live objects in the worker.
     ``align`` (a routine name) runs as the **pre-run** hook (before the run opens/stages -- the
     right place for alignment); ``atten`` runs as the **in-run** ``setup`` hook (recorded).

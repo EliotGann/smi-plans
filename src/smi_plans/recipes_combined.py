@@ -24,7 +24,7 @@ Read these top-to-bottom as a tutorial; copy one and edit it for your beamtime.
 from ._samples import Sample, SampleList
 from ._core import goto_sample, saxs_waxs_dets, merge_md
 from ._compose import (acquire, acquire_bar, ScanAxis,
-                       energy_axis, temperature_axis, incidence_axis, motor_axis,
+                       energy_axis, energy_path_axis, temperature_axis, incidence_axis, motor_axis,
                        spatial_grid_axes, potential_axis, rh_axis, time_axis,
                        manual_step, manual_value, manual_axis, manual_loop, pause_for_user,
                        SPEED_SLOW, SPEED_MEDIUM, SPEED_FAST)
@@ -330,7 +330,7 @@ def build_axes_from_spec(spec, *, context):
     ----------
     spec : list of dict
         Each dict: ``{"type": <name>, ...params}``.  ``type`` in
-        ``{"energy","temperature","incidence","motor","spatial","potential","rh","time",
+        ``{"energy","energy_path","temperature","incidence","motor","spatial","potential","rh","time",
         "manual"}``.  Order = nesting (outermost first).
     context : dict
         Live handles, e.g.::
@@ -360,6 +360,12 @@ def build_axes_from_spec(spec, *, context):
                                    settle=s.get("settle", 2.0),
                                    flux_signal=context.get("flux_signal"),
                                    flux_threshold=s.get("flux_threshold", reseek.get("threshold"))))
+        elif kind == "energy_path":
+            out.append(energy_path_axis(s["values"], list(zip(s["x"], s["y"], strict=True)),
+                                        x_motor=context["piezo_x"], y_motor=context["piezo_y"],
+                                        center=s["center"], settle=s.get("settle", 2.0),
+                                        flux_signal=context.get("flux_signal"),
+                                        flux_threshold=s.get("flux_threshold")))
         elif kind == "temperature":
             out.append(temperature_axis(context["heater"], s["values"],
                                         soak=s.get("soak", 60.0),

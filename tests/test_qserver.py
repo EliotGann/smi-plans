@@ -270,3 +270,18 @@ def test_heater_spec_unknown_kind_raises(sim, qmod):
     spec = {"name": "x", "heater": "not_a_heater", "setpoints": [30]}
     with pytest.raises(ValueError):
         list(qmod.temperature_ramp_from_spec(spec))
+
+
+def test_acquire_from_spec_visits_a_fresh_spot_at_every_energy(sim, qmod):
+    """One event per energy, each at its own recorded position, with the setpoint recorded too."""
+    axis = {"type": "energy_path", "values": [2470, 2472, 2474], "x": [-10, 0, 10], "y": [5, 5, -5],
+            "center": [1000, 2000], "settle": 0}
+    spec = {"name": "S1", "geometry": "transmission", "detectors": ["pil2M"], "reads": ["energy"],
+            "context": {"piezo_x": "piezo.x", "piezo_y": "piezo.y"}, "axes": [axis]}
+    result = sim.run(qmod.acquire_from_spec(spec))
+    sim.assert_one_run(result)
+    events = [doc["data"] for name, doc in result.docs if name == "event" and "energy_set" in doc["data"]]
+    assert [e["energy_set"] for e in events] == [2470, 2472, 2474]
+    assert [(e["piezo_x"], e["piezo_y"]) for e in events] == [(990, 2005), (1000, 2005), (1010, 1995)]
+    with pytest.raises(ValueError):
+        sim.run(qmod.acquire_from_spec(dict(spec, axes=[dict(axis, x=[0, 1])])))

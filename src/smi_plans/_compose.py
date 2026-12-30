@@ -78,6 +78,7 @@ __all__ = [
     "validate_name_tokens",
     "move_energy_fb",
     "energy_axis",
+    "energy_path_axis",
     "temperature_axis",
     "incidence_axis",
     "motor_axis",
@@ -798,6 +799,33 @@ def energy_axis(energies, *, settle=2.0, reverse_alternate=False, flux_signal=No
                     per_point=_per_point,
                     reads=[device],
                     speed=SPEED_MEDIUM, reverse_alternate=reverse_alternate)
+
+
+def energy_path_axis(energies, offsets, *, x_motor, y_motor, center, settle=2.0,
+                     flux_signal=None, flux_threshold=None, device=None):
+    """An energy scan that visits a fresh spot at every energy (correlated, not nested).
+
+    ``offsets`` holds one sample-relative ``(dx, dy)`` per energy, for example from
+    :func:`sampling.fresh_spot_grid`; ``center`` is the absolute ``(x, y)`` they refer to.  The
+    sample moves before the energy settles, and both motors are recorded with every event.
+    Everything else (recorded setpoint, settling, beam-loss guard) is :func:`energy_axis`.
+    """
+    energies, offsets = list(energies), [(float(x), float(y)) for x, y in offsets]
+    if len(energies) != len(offsets):
+        raise ValueError("energy_path_axis needs one spot per energy, got {} for {} energies".format(
+            len(offsets), len(energies)))
+    cx, cy = float(center[0]), float(center[1])
+    base = energy_axis(energies, settle=settle, flux_signal=flux_signal,
+                       flux_threshold=flux_threshold, device=device)
+
+    def _move(point):
+        value, dx, dy = point
+        yield from bps.mv(x_motor, cx + dx, y_motor, cy + dy)
+        yield from base.move_to(value)                            # also records the setpoint
+
+    return ScanAxis("energy", [(e, x, y) for e, (x, y) in zip(energies, offsets)], move=_move,
+                    per_point=base.per_point, reads=[*base.reads, base.record, x_motor, y_motor],
+                    speed=SPEED_MEDIUM)
 
 
 def temperature_axis(heater, setpoints, *, tol=1.0, poll=10.0, timeout=7200.0, soak=60.0,
