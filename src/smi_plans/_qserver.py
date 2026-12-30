@@ -290,7 +290,7 @@ def _spec_md(spec):
 
 
 def acquire_from_spec(spec):
-    """Queue-submittable :func:`acquire`: build axes from a JSON ``spec`` and run ONE sample.
+    """Queue-submittable :func:`acquire`: axes (also ``energy_path``) from a JSON ``spec``, ONE sample.
 
     This is the general-purpose wrapper -- the same shape the GUI builder's ``ExperimentSpec``
     targets.  ``spec`` is a plain dict (JSON-serializable)::

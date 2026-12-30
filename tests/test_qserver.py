@@ -287,3 +287,8 @@ def test_acquire_from_spec_visits_a_fresh_spot_at_every_energy(sim, qmod):
         sim.run(qmod.acquire_from_spec(dict(spec, axes=[dict(axis, x=[0, 1])])))
     with pytest.raises(ValueError, match="finite"):
         sim.run(qmod.acquire_from_spec(dict(spec, axes=[dict(axis, x=[0, 1, float("nan")])])))
+
+
+def test_the_first_line_names_the_axis_that_clients_look_for(qmod):
+    """The queueserver passes on only the first line; Finch offers fresh spots when it finds the word there."""
+    assert "energy_path" in qmod.acquire_from_spec.__doc__.splitlines()[0]
