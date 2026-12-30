@@ -54,6 +54,7 @@ Key types
     is plain data (GUI-safe to construct); only *running* a plan needs the live environment.
 """
 
+import math
 import warnings
 
 from ._core import (one_sample_run, goto_sample, fname, merge_md, dedup_readables,
@@ -815,6 +816,8 @@ def energy_path_axis(energies, offsets, *, x_motor, y_motor, center, settle=2.0,
         raise ValueError("energy_path_axis needs one spot per energy, got {} for {} energies".format(
             len(offsets), len(energies)))
     cx, cy = float(center[0]), float(center[1])
+    if not all(math.isfinite(v) for v in (cx, cy, *(v for spot in offsets for v in spot))):
+        raise ValueError("energy_path_axis needs finite positions")
     base = energy_axis(energies, settle=settle, flux_signal=flux_signal,
                        flux_threshold=flux_threshold, device=device)
 

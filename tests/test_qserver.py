@@ -285,3 +285,5 @@ def test_acquire_from_spec_visits_a_fresh_spot_at_every_energy(sim, qmod):
     assert [(e["piezo_x"], e["piezo_y"]) for e in events] == [(990, 2005), (1000, 2005), (1010, 1995)]
     with pytest.raises(ValueError):
         sim.run(qmod.acquire_from_spec(dict(spec, axes=[dict(axis, x=[0, 1])])))
+    with pytest.raises(ValueError, match="finite"):
+        sim.run(qmod.acquire_from_spec(dict(spec, axes=[dict(axis, x=[0, 1, float("nan")])])))
