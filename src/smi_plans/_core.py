@@ -193,6 +193,7 @@ COMMON_TOKENS = OrderedDict([
     ("{xbpm3_sumX}",               "xbpm3"),        # I0 (BPM3)
     ("{waxs_arc}",                 "waxs"),         # WAXS arc angle (deg)
     ("{pin_diode_current2_mean_value}", "pin_diode"),  # transmitted flux
+    ("{pil2M_motor_z}", "pil2m_pos"),                # SAXS distance, added to every name by the beamline
 ])
 
 

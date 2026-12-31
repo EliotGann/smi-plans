@@ -55,6 +55,7 @@ live ``pil2M`` / ``pil900KW`` the profile injected -- no live object ever travel
 # not plans, so a queue client composes via ``acquire_from_spec`` and in-session/GUI code imports
 # the builders directly from ``smi_plans._compose``.
 import math
+import re
 
 from ._compose import (  # noqa: F401
     acquire,
@@ -367,12 +368,52 @@ def acquire_from_spec(spec):
                             center=found["center"])
         reads += [context["piezo_x"], context["piezo_y"]]
 
+    tokens = _spec_name_tokens(axes)
+    if tokens:  # the beamline cleans only names without fields
+        name = re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_.+-]", "_", name)).strip("_")
+    if any(len(set(a.values)) < len(a.values) for a in axes):  # such as a reference before and after
+        number, visit = Signal(name="image_number", value=0), spots   # noqa: F821 (injected global)
+
+        def spots():
+            yield from bps.mv(number, int((yield from bps.rd(number))) + 1)       # noqa: F821
+            if visit is not None:
+                yield from visit()
+        reads.append(number)
+        tokens = [*(tokens or _ALWAYS_NAMED), "n{image_number:05.0f}"]
+
     if exposure is not None:
         yield from det_exposure_time(exposure, exposure)            # noqa: F821 (injected global)
 
     yield from acquire(
         name, dets, axes, reads=reads, setup=setup, align=align, geometry=geometry,
-        scan_name=scan_name, md=md, user_hints=spec.get("user_hints"), spots=spots)
+        scan_name=scan_name, md=md, user_hints=spec.get("user_hints"), spots=spots,
+        name_tokens=tokens)
+
+
+#: What the beamline adds to every name by itself -- but only to one without fields, so a name with fields repeats it.
+_ALWAYS_NAMED = ("{energy_energy:.2f}eV", "wa{waxs_arc:04.1f}", "sdd{pil2M_motor_z:.1f}mm")
+_NAMED = {"incident_angle": "ai{incident_angle:.3f}", "x": "x{x:.0f}", "y": "y{y:.0f}", "frame": "n{frame:05.0f}",
+          "potential_v": "{potential_v:.3f}V", "rh": "rh{rh:.0f}"}
+
+
+def _spec_name_tokens(axes):
+    """Filename fields that tell every image of the scan apart, or None to leave the name to the beamline.
+
+    The energy and the WAXS arc are in the beamline's own fields already.
+    """
+    own = []
+    for axis in axes:
+        record = getattr(axis.record, "name", None)
+        if record in _NAMED:
+            own.append(_NAMED[record])
+        elif axis.name == "temperature":
+            own.append("{" + axis.reads[0].name + ":.1f}C")
+        elif axis.name not in ("energy", "arc") and record is None and axis.device is not None:
+            keys = list(axis.device.describe())
+            own.append(axis.name + "{" + (axis.device.name if axis.device.name in keys else keys[0]) + ":.2f}")
+        elif axis.name not in ("energy", "arc") and record is not None:
+            own.append(axis.name + "{" + record + "}")
+    return [*_ALWAYS_NAMED, *own] if own else []
 
 
 def _resolve_axis_context(spec):

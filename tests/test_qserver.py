@@ -312,3 +312,20 @@ def test_every_image_of_a_combined_scan_gets_its_own_spot(sim, qmod):
         sim.run(qmod.acquire_from_spec(dict(spec, spots={"x": [0], "y": [0], "center": [0, 0]})))
     with pytest.raises(ValueError, match="finite"):
         sim.run(qmod.acquire_from_spec(dict(spec, spots=dict(spec["spots"], center=[float("nan"), 0]))))
+
+
+def test_the_name_tells_every_image_apart(sim, qmod):
+    """The beamline adds energy, arc and distance only to a name without fields, so a name with fields carries them itself."""
+    def name(*axes, **more):
+        spec = {"name": "film", "detectors": ["pil2M"], "reads": ["energy"], "axes": list(axes), **more}
+        return [d for n, d in sim.run(qmod.acquire_from_spec(spec)).docs if n == "start"][-1]["sample_name"]
+    arc = {"type": "motor", "name": "arc", "device": "waxs.arc", "values": [0, 20]}
+    always = "film_{energy_energy:.2f}eV_wa{waxs_arc:04.1f}_sdd{pil2M_motor_z:.1f}mm_"
+    assert "{" not in name(arc) and "{" not in name({"type": "energy", "values": [2470, 2480], "settle": 0})
+    assert name(arc, {"type": "incidence", "values": [0.1, 0.2]}) == always + "ai{incident_angle:.3f}_"
+    turned = name({"type": "motor", "name": "phi", "device": "stage.phi", "values": [0, 1]}, {"type": "time", "n_frames": 2})
+    assert turned.startswith(always + "phi{") and turned.endswith("n{frame:05.0f}_")
+    twice = {"type": "motor", "name": "phi", "device": "stage.phi", "values": [0, -1, 0]}
+    assert name(twice, name="a/b c").startswith("a_b_c_") and name(twice).endswith("_n{image_number:05.0f}_")
+    grid = {"type": "spatial", "x": [0, 10], "y": [5, 6], "center": [0, 5]}
+    assert name(grid, context={"piezo_x": "piezo.x", "piezo_y": "piezo.y"}).endswith("x{x:.0f}_y{y:.0f}_")
