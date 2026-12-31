@@ -354,3 +354,21 @@ def test_a_time_series_keeps_its_clock(sim, qmod, monkeypatch):
             now[0] += busy
     RunEngine({})(plan())
     assert slept == [1.5, 0.5]  # the third frame was late and followed at once, the fourth is on time again
+
+
+def test_a_film_keeps_its_height_and_its_angle_returns(sim, qmod):
+    """Spots without y leave the aligned height alone; theta ends at the zero, also when an image fails."""
+    piezo = qmod.resolve("piezo")
+    from bluesky import RunEngine, plan_stubs as bps
+    RunEngine({})(bps.mv(piezo.y, 77.0, piezo.th, 1.25))
+    spec = {"name": "film", "detectors": ["pil2M"], "reads": ["energy"], "context": {"piezo_x": "piezo.x"},
+            "axes": [{"type": "incidence", "values": [0.1, 0.2]}], "spots": {"x": [0, 10], "center": [500, 0]}}
+    result = sim.run(qmod.acquire_from_spec(spec))
+    events = [d["data"] for n, d in result.docs if n == "event" and "incident_angle" in d["data"]]
+    assert [e["piezo_x"] for e in events] == [500, 510] and piezo.y.position == 77 and piezo.th.position == pytest.approx(1.25)
+    with pytest.raises(RuntimeError, match="No unused spot"):
+        from smi_plans import _compose
+        broken = _compose.fresh_spots([(0, 0)], x_motor=piezo.x, center=(0, 0))
+        axis = _compose.incidence_axis(piezo.th, None, [0.1, 0.2])
+        sim.run(_compose.acquire("film", [qmod.resolve("pil2M")], [axis], spots=broken))
+    assert piezo.th.position == pytest.approx(1.25)

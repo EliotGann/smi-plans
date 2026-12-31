@@ -325,7 +325,7 @@ def acquire_from_spec(spec):
     ``{"type": "energy_path", "values": [...], "x": [...], "y": [...], "center": [x, y]}``.
 
     A fresh spot for every image of any combination of axes is ``"spots": {"x": [...], "y": [...], "center": [x, y]}``
-    with one offset per image, and ``piezo_x`` and ``piezo_y`` in ``context``.  ``"snake": true`` on an axis runs it
+    with one offset per image, and ``piezo_x`` and ``piezo_y`` in ``context``.  Without ``y`` only X moves.  ``"snake": true`` on an axis runs it
     backwards every other time, which saves the way back.
 
     Device references everywhere are **names**; they are resolved to live objects in the worker.
@@ -364,11 +364,13 @@ def acquire_from_spec(spec):
         from ._compose import fresh_spots
         found = spec["spots"]
         needed = math.prod(max(1, len(a.values)) for a in axes)
-        if not needed == len(found["x"]) == len(found["y"]):
+        flat = "y" not in found                       # a film: its height comes from the alignment
+        ys = [0.0] * len(found["x"]) if flat else found["y"]
+        if not needed == len(found["x"]) == len(ys):
             raise ValueError("spots needs one x and one y for each of the {} images".format(needed))
-        spots = fresh_spots(list(zip(found["x"], found["y"])), x_motor=context["piezo_x"], y_motor=context["piezo_y"],
-                            center=found["center"])
-        reads += [context["piezo_x"], context["piezo_y"]]
+        spots = fresh_spots(list(zip(found["x"], ys)), x_motor=context["piezo_x"],
+                            y_motor=None if flat else context["piezo_y"], center=found["center"])
+        reads += [context["piezo_x"], *([] if flat else [context["piezo_y"]])]
 
     tokens = _spec_name_tokens(axes)
     if tokens:  # the beamline cleans only names without fields

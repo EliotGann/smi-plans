@@ -544,9 +544,16 @@ def acquire(name, dets, axes, *, reads=None, setup=None, align=None, geometry=No
         yield from align()
 
     run_md = merge_md(md, {"user_hints": dict(user_hints)} if user_hints else {})
-    return (yield from one_sample_run(
+    homes = [a.home for a in axes if getattr(a, "home", None) is not None]
+
+    def _home():
+        for home in homes:
+            yield from home()
+
+    run = one_sample_run(
         _body, dets, sample_name=sample_name, scan_name=scan_name,
-        geometry=geometry, md=run_md, baseline=baseline, reads=all_reads))
+        geometry=geometry, md=run_md, baseline=baseline, reads=all_reads)
+    return (yield from (bpp.finalize_wrapper(run, _home) if homes else run))
 
 
 def acquire_bar(samples, dets, axes_for, *, reads=None, setup_for=None, align_for=None,
@@ -835,15 +842,16 @@ def energy_path_axis(energies, offsets, *, x_motor, y_motor, center, settle=2.0,
                     speed=SPEED_MEDIUM)
 
 
-def fresh_spots(offsets, *, x_motor, y_motor, center):
+def fresh_spots(offsets, *, x_motor, y_motor=None, center):
     """A plan function that moves to the next unused spot each time it is called.
 
     It is what ``acquire(spots=...)`` runs before every image, so any combination of axes can be measured without
     exposing a spot twice.  ``offsets`` are ``(dx, dy)`` around the absolute ``center``; running out of them raises,
-    because reusing a spot silently is the mistake this exists to prevent.
+    because reusing a spot silently is the mistake this exists to prevent.  Without ``y_motor`` only X moves, which is
+    what a film at grazing incidence needs: its height comes from the alignment.
     """
     offsets = [(float(x), float(y)) for x, y in offsets]
-    cx, cy = float(center[0]), float(center[1])
+    cx, cy = float(center[0]), float(center[1]) if y_motor is not None else 0.0
     if not offsets or not all(math.isfinite(v) for v in (cx, cy, *(v for spot in offsets for v in spot))):
         raise ValueError("fresh_spots needs finite positions")
     left = iter(offsets)
@@ -853,7 +861,7 @@ def fresh_spots(offsets, *, x_motor, y_motor, center):
             dx, dy = next(left)
         except StopIteration:
             raise RuntimeError("No unused spot is left for this image") from None
-        yield from bps.mv(x_motor, cx + dx, y_motor, cy + dy)
+        yield from bps.mv(x_motor, cx + dx, *([] if y_motor is None else [y_motor, cy + dy]))
 
     return _next
 
@@ -952,8 +960,14 @@ def incidence_axis(th_axis, th0, incident_angles, *, settle=0.0, record_name="in
         if settle:
             yield from bps.sleep(settle)
 
-    return ScanAxis("incidence", incident_angles, move=_move, record=sig,
+    def _home():
+        if state["zero"] is not None:
+            yield from bps.mv(th_axis, state["zero"])
+
+    axis = ScanAxis("incidence", incident_angles, move=_move, record=sig,
                     speed=SPEED_MEDIUM)
+    axis.home = _home     # back to the zero, or the next scan would count from the last angle
+    return axis
 
 
 def motor_axis(name, device, values, *, settle=0.0, record=True, speed=SPEED_FAST,
