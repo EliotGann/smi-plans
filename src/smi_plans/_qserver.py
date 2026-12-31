@@ -293,7 +293,7 @@ def _spec_md(spec):
 
 
 def acquire_from_spec(spec):
-    """Queue-submittable :func:`acquire`: axes (also ``energy_path``, ``spots``, ``snake``) from a JSON ``spec``, ONE sample.
+    """Queue-submittable :func:`acquire`: axes (also ``energy_path``, ``spots``, ``snake``, ``every``) from a JSON ``spec``, ONE sample.
 
     This is the general-purpose wrapper -- the same shape the GUI builder's ``ExperimentSpec``
     targets.  ``spec`` is a plain dict (JSON-serializable)::
@@ -344,6 +344,8 @@ def acquire_from_spec(spec):
     exposure = spec.get("exposure_s")
 
     context = _resolve_axis_context(spec)
+    if any(a.get("type") == "time" for a in spec.get("axes", [])):
+        context.setdefault("elapsed_signal", Signal(name="elapsed", value=0.0))   # noqa: F821 - seconds since the first frame
     axes = build_axes_from_spec(spec.get("axes", []), context=context)
 
     # Pre-run alignment routine (a beamline-global plan that opens its own runs) -> the `align`
@@ -392,7 +394,7 @@ def acquire_from_spec(spec):
 
 #: What the beamline adds to every name by itself -- but only to one without fields, so a name with fields repeats it.
 _ALWAYS_NAMED = ("{energy_energy:.2f}eV", "wa{waxs_arc:04.1f}", "sdd{pil2M_motor_z:.1f}mm")
-_NAMED = {"incident_angle": "ai{incident_angle:.3f}", "x": "x{x:.0f}", "y": "y{y:.0f}", "frame": "n{frame:05.0f}",
+_NAMED = {"incident_angle": "ai{incident_angle:.3f}", "x": "x{x:.0f}", "y": "y{y:.0f}", "frame": "n{frame:05.0f}_t{elapsed:.1f}s",
           "potential_v": "{potential_v:.3f}V", "rh": "rh{rh:.0f}"}
 
 

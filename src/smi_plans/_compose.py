@@ -1093,12 +1093,15 @@ def rh_axis(set_rh, rh_setpoints, *, record_name="rh", live_rh=None):
                     speed=SPEED_SLOW)
 
 
-def time_axis(n_frames, *, period=0.0, record_name="frame", elapsed_signal=None):
+def time_axis(n_frames, *, period=0.0, record_name="frame", elapsed_signal=None, every=None):
     """A time-series axis: ``n_frames`` points, ``period`` seconds apart.
 
     Records the frame index (``{frame}``, set message-based by the axis).  Pass
     ``elapsed_signal`` (a Signal) to also record wall-clock elapsed seconds per event (set via
     ``bps.mv``).  The ``period`` sleep is applied as the axis settle.
+
+    ``every`` keeps a clock instead: frame ``i`` starts ``i * every`` seconds after the first,
+    however long exposure and readout take, or at once when it is late.
     """
     sig = Signal(name=record_name, value=0)                      # noqa: F821
     t0 = {}
@@ -1109,12 +1112,16 @@ def time_axis(n_frames, *, period=0.0, record_name="frame", elapsed_signal=None)
         import time
         if i == 0:
             t0["t"] = time.monotonic()
+        if every:
+            wait = t0["t"] + i * every - time.monotonic()
+            if wait > 0:
+                yield from bps.sleep(wait)
         if elapsed_signal is not None:
             yield from bps.mv(elapsed_signal, time.monotonic() - t0.get("t", time.monotonic()))
 
     reads = [elapsed_signal] if elapsed_signal is not None else []
     return ScanAxis("time", list(range(int(n_frames))), move=_move, record=sig,
-                    settle=period, reads=reads, speed=SPEED_FAST)
+                    settle=0 if every else period, reads=reads, speed=SPEED_FAST)
 
 
 # ===========================================================================

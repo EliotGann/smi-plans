@@ -390,7 +390,7 @@ def build_axes_from_spec(spec, *, context):
                                live_rh=context.get("live_rh")))
         elif kind == "time":
             out.append(time_axis(s["n_frames"], period=s.get("period", 0.0),
-                                 elapsed_signal=context.get("elapsed_signal")))
+                                 elapsed_signal=context.get("elapsed_signal"), every=s.get("every")))
         elif kind == "manual":
             out.append(manual_axis(s.get("name", "manual"), s["prompt"],
                                    values=s.get("values"),

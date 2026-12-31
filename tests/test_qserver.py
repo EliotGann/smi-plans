@@ -292,7 +292,7 @@ def test_acquire_from_spec_visits_a_fresh_spot_at_every_energy(sim, qmod):
 def test_the_first_line_names_the_axis_that_clients_look_for(qmod):
     """The queueserver passes on only the first line; Finch offers fresh spots when it finds the word there."""
     first = qmod.acquire_from_spec.__doc__.splitlines()[0]
-    assert all(f"``{word}``" in first for word in ("energy_path", "spots", "snake"))
+    assert all(f"``{word}``" in first for word in ("energy_path", "spots", "snake", "every"))
 
 
 def test_every_image_of_a_combined_scan_gets_its_own_spot(sim, qmod):
@@ -324,8 +324,33 @@ def test_the_name_tells_every_image_apart(sim, qmod):
     assert "{" not in name(arc) and "{" not in name({"type": "energy", "values": [2470, 2480], "settle": 0})
     assert name(arc, {"type": "incidence", "values": [0.1, 0.2]}) == always + "ai{incident_angle:.3f}_"
     turned = name({"type": "motor", "name": "phi", "device": "stage.phi", "values": [0, 1]}, {"type": "time", "n_frames": 2})
-    assert turned.startswith(always + "phi{") and turned.endswith("n{frame:05.0f}_")
+    assert turned.startswith(always + "phi{") and turned.endswith("n{frame:05.0f}_t{elapsed:.1f}s_")
     twice = {"type": "motor", "name": "phi", "device": "stage.phi", "values": [0, -1, 0]}
     assert name(twice, name="a/b c").startswith("a_b_c_") and name(twice).endswith("_n{image_number:05.0f}_")
     grid = {"type": "spatial", "x": [0, 10], "y": [5, 6], "center": [0, 5]}
     assert name(grid, context={"piezo_x": "piezo.x", "piezo_y": "piezo.y"}).endswith("x{x:.0f}_y{y:.0f}_")
+
+
+def test_a_time_series_keeps_its_clock(sim, qmod, monkeypatch):
+    """Frame i is due i * every seconds after the first, whatever the exposure takes."""
+    import time as clock
+    now, slept = [100.0], []
+    monkeypatch.setattr(clock, "monotonic", lambda: now[0])
+    from smi_plans import _compose
+    class Stubs:
+        def __getattr__(self, name):
+            import bluesky.plan_stubs as real
+            return getattr(real, name)
+        def sleep(self, seconds):
+            slept.append(round(seconds, 6))
+            now[0] += seconds
+            yield from ()
+    monkeypatch.setattr(_compose, "bps", Stubs(), raising=False)
+    axis = _compose.time_axis(4, every=2.0)
+    from bluesky import RunEngine
+    def plan():
+        for i, busy in enumerate((0.5, 3.0, 0.5, 0.5)):
+            yield from axis.move_to(i)
+            now[0] += busy
+    RunEngine({})(plan())
+    assert slept == [1.5, 0.5]  # the third frame was late and followed at once, the fourth is on time again
