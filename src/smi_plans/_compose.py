@@ -424,7 +424,7 @@ def validate_name_tokens(sample_name, *, dets, reads, axes):
 # ---------------------------------------------------------------------------
 def acquire(name, dets, axes, *, reads=None, setup=None, align=None, geometry=None,
             scan_name="acquire", md=None, baseline=None, name_tokens=None, check_order=True,
-            sample=None, user_hints=None, validate_tokens=True):
+            sample=None, user_hints=None, validate_tokens=True, spots=None):
     """Compose ONE run for ONE sample: (align) + setup + nested ``axes`` + ``trigger_and_read``.
 
     This is the compositional heart.  You provide the *beam/q config* (``dets`` + ``reads``),
@@ -474,6 +474,8 @@ def acquire(name, dets, axes, *, reads=None, setup=None, align=None, geometry=No
         If True (default), warn when slow axes are nested inside faster ones.
     sample : _samples.Sample, optional
         If given, ``name`` defaults to ``sample.name`` and its ``md`` is merged.
+    spots : callable() -> plan, optional
+        Runs before every image, after all axes have moved, such as :func:`fresh_spots`.
     user_hints : dict, optional
         A structured bundle of the values the user considers important, recorded in the run
         metadata under ``md['user_hints']`` (NOT the reserved bluesky ``hints`` key).  This is
@@ -523,6 +525,8 @@ def acquire(name, dets, axes, *, reads=None, setup=None, align=None, geometry=No
         validate_name_tokens(sample_name, dets=dets, reads=all_reads, axes=axes)
 
     def _measure():
+        if spots is not None:
+            yield from spots()
         # De-dup so a detector and one of its own sub-devices (e.g. pil900KW + waxs, where
         # waxs IS pil900KW.motors) don't both report the same keys in one Event (which raises
         # "Data keys ... collide").  The ancestor (the detector) is kept; the descendant's
@@ -829,6 +833,29 @@ def energy_path_axis(energies, offsets, *, x_motor, y_motor, center, settle=2.0,
     return ScanAxis("energy", [(e, x, y) for e, (x, y) in zip(energies, offsets)], move=_move,
                     per_point=base.per_point, reads=[*base.reads, base.record, x_motor, y_motor],
                     speed=SPEED_MEDIUM)
+
+
+def fresh_spots(offsets, *, x_motor, y_motor, center):
+    """A plan function that moves to the next unused spot each time it is called.
+
+    It is what ``acquire(spots=...)`` runs before every image, so any combination of axes can be measured without
+    exposing a spot twice.  ``offsets`` are ``(dx, dy)`` around the absolute ``center``; running out of them raises,
+    because reusing a spot silently is the mistake this exists to prevent.
+    """
+    offsets = [(float(x), float(y)) for x, y in offsets]
+    cx, cy = float(center[0]), float(center[1])
+    if not offsets or not all(math.isfinite(v) for v in (cx, cy, *(v for spot in offsets for v in spot))):
+        raise ValueError("fresh_spots needs finite positions")
+    left = iter(offsets)
+
+    def _next():
+        try:
+            dx, dy = next(left)
+        except StopIteration:
+            raise RuntimeError("No unused spot is left for this image") from None
+        yield from bps.mv(x_motor, cx + dx, y_motor, cy + dy)
+
+    return _next
 
 
 def temperature_axis(heater, setpoints, *, tol=1.0, poll=10.0, timeout=7200.0, soak=60.0,

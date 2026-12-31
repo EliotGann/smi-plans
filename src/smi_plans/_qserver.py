@@ -54,6 +54,8 @@ live ``pil2M`` / ``pil900KW`` the profile injected -- no live object ever travel
 # generator-function plans are re-exported here; the axis *builders* (``energy_axis`` etc.) are
 # not plans, so a queue client composes via ``acquire_from_spec`` and in-session/GUI code imports
 # the builders directly from ``smi_plans._compose``.
+import math
+
 from ._compose import (  # noqa: F401
     acquire,
     acquire_bar,
@@ -290,7 +292,7 @@ def _spec_md(spec):
 
 
 def acquire_from_spec(spec):
-    """Queue-submittable :func:`acquire`: axes (also ``energy_path``) from a JSON ``spec``, ONE sample.
+    """Queue-submittable :func:`acquire`: axes (also ``energy_path``, ``spots``, ``snake``) from a JSON ``spec``, ONE sample.
 
     This is the general-purpose wrapper -- the same shape the GUI builder's ``ExperimentSpec``
     targets.  ``spec`` is a plain dict (JSON-serializable)::
@@ -321,6 +323,10 @@ def acquire_from_spec(spec):
     (absolute) and ``context`` naming ``piezo_x`` and ``piezo_y``:
     ``{"type": "energy_path", "values": [...], "x": [...], "y": [...], "center": [x, y]}``.
 
+    A fresh spot for every image of any combination of axes is ``"spots": {"x": [...], "y": [...], "center": [x, y]}``
+    with one offset per image, and ``piezo_x`` and ``piezo_y`` in ``context``.  ``"snake": true`` on an axis runs it
+    backwards every other time, which saves the way back.
+
     Device references everywhere are **names**; they are resolved to live objects in the worker.
     ``align`` (a routine name) runs as the **pre-run** hook (before the run opens/stages -- the
     right place for alignment); ``atten`` runs as the **in-run** ``setup`` hook (recorded).
@@ -350,12 +356,23 @@ def acquire_from_spec(spec):
     # In-run attenuators-in -> the `setup` hook (recorded in this run).
     setup = _atten_in_plan(spec.get("atten"))
 
+    spots = None
+    if spec.get("spots"):
+        from ._compose import fresh_spots
+        found = spec["spots"]
+        needed = math.prod(max(1, len(a.values)) for a in axes)
+        if not needed == len(found["x"]) == len(found["y"]):
+            raise ValueError("spots needs one x and one y for each of the {} images".format(needed))
+        spots = fresh_spots(list(zip(found["x"], found["y"])), x_motor=context["piezo_x"], y_motor=context["piezo_y"],
+                            center=found["center"])
+        reads += [context["piezo_x"], context["piezo_y"]]
+
     if exposure is not None:
         yield from det_exposure_time(exposure, exposure)            # noqa: F821 (injected global)
 
     yield from acquire(
         name, dets, axes, reads=reads, setup=setup, align=align, geometry=geometry,
-        scan_name=scan_name, md=md, user_hints=spec.get("user_hints"))
+        scan_name=scan_name, md=md, user_hints=spec.get("user_hints"), spots=spots)
 
 
 def _resolve_axis_context(spec):

@@ -291,4 +291,24 @@ def test_acquire_from_spec_visits_a_fresh_spot_at_every_energy(sim, qmod):
 
 def test_the_first_line_names_the_axis_that_clients_look_for(qmod):
     """The queueserver passes on only the first line; Finch offers fresh spots when it finds the word there."""
-    assert "energy_path" in qmod.acquire_from_spec.__doc__.splitlines()[0]
+    first = qmod.acquire_from_spec.__doc__.splitlines()[0]
+    assert all(f"``{word}``" in first for word in ("energy_path", "spots", "snake"))
+
+
+def test_every_image_of_a_combined_scan_gets_its_own_spot(sim, qmod):
+    """Angles inside energies: six images on six spots, the second row of energies backwards, one run."""
+    spec = {"name": "S1", "geometry": "reflection", "detectors": ["pil2M"], "reads": ["energy"],
+            "context": {"piezo_x": "piezo.x", "piezo_y": "piezo.y"},
+            "axes": [{"type": "incidence", "values": [0.1, 0.2]},
+                     {"type": "energy", "values": [2470, 2472, 2474], "settle": 0, "snake": True}],
+            "spots": {"x": [0, 10, 20, 30, 40, 50], "y": [0] * 6, "center": [1000, 7]}}
+    result = sim.run(qmod.acquire_from_spec(spec))
+    sim.assert_one_run(result)
+    events = [doc["data"] for name, doc in result.docs if name == "event" and "energy_set" in doc["data"]]
+    assert [e["piezo_x"] for e in events] == [1000, 1010, 1020, 1030, 1040, 1050]
+    assert [e["energy_set"] for e in events] == [2470, 2472, 2474, 2474, 2472, 2470]
+    assert [e["incident_angle"] for e in events] == [0.1] * 3 + [0.2] * 3
+    with pytest.raises(ValueError, match="6 images"):
+        sim.run(qmod.acquire_from_spec(dict(spec, spots={"x": [0], "y": [0], "center": [0, 0]})))
+    with pytest.raises(ValueError, match="finite"):
+        sim.run(qmod.acquire_from_spec(dict(spec, spots=dict(spec["spots"], center=[float("nan"), 0]))))

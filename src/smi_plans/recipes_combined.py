@@ -398,4 +398,6 @@ def build_axes_from_spec(spec, *, context):
                                    record_name=s.get("record_name")))
         else:
             raise ValueError("unknown axis type: {!r}".format(kind))
+        if s.get("snake") and kind != "spatial":                  # the grid snakes by itself
+            out[-1].reverse_alternate = True
     return out
