@@ -329,7 +329,8 @@ def acquire_from_spec(spec):
     backwards every other time, which saves the way back.
 
     ``"exposures": [0.5, 5]`` on one axis gives each of its values its own exposure time, recorded as ``exposure_set``.
-    ``"name_tokens": ["{energy_energy:.1f}eV", "ai{incident_angle:.2f}"]`` replaces the fields of the file name; images
+    ``"name_tokens": ["{energy_energy:.1f}eV", "ai{incident_angle:.2f}"]`` replaces the fields of the file name, also by
+    what they are: ``{"part": "arc", "label": "wa", "digits": 1}`` (or energy, distance, exposure, x, y, an axis); images
     that it would not tell apart are numbered.
 
     Device references everywhere are **names**; they are resolved to live objects in the worker.
@@ -376,6 +377,7 @@ def acquire_from_spec(spec):
                             y_motor=None if flat else context["piezo_y"], center=found["center"])
         reads += [context["piezo_x"], *([] if flat else [context["piezo_y"]])]
 
+    own_name = spec.get("name_tokens") is not None
     varied = [(a, s["exposures"]) for a, s in zip(axes, spec.get("axes", [])) if s.get("exposures")]
     if varied:
         if len(varied) > 1 or any(a.get("type") == "spatial" for a in spec["axes"][:-1]):
@@ -384,8 +386,8 @@ def acquire_from_spec(spec):
         _exposure_per_value(*varied[0], signal)
         reads.append(signal)
     tokens = _spec_name_tokens(axes)
-    if spec.get("name_tokens") is not None:              # chosen by the user, in this order
-        tokens = [str(t) for t in spec["name_tokens"]]
+    if own_name:                                         # chosen by the user, in this order
+        tokens = [t if isinstance(t, str) else _token_of(dict(t, each=bool(varied)), axes, exposure) for t in spec["name_tokens"]]
         shown = set(re.findall(r"\{(\w+)", " ".join(tokens)))
         numbered = any(len(a.values) > 1 and not (_varied_fields(a) & shown) for a in axes)
     else:
@@ -402,7 +404,7 @@ def acquire_from_spec(spec):
             if visit is not None:
                 yield from visit()
         reads.append(number)
-        chosen = tokens if spec.get("name_tokens") is not None else tokens or _ALWAYS_NAMED
+        chosen = tokens if own_name else tokens or _ALWAYS_NAMED
         tokens = [*chosen, "n{image_number:05.0f}"]
 
     if exposure is not None:
@@ -469,6 +471,30 @@ def _spec_name_tokens(axes):
         elif axis.name not in ("energy", "arc") and record is not None:
             own.append(axis.name + "{" + record + "}")
     return [*_ALWAYS_NAMED, *own] if own else []
+
+
+def _token_of(part, axes, exposure):
+    """The field for ``{"part": "incidence", "label": "ai", "digits": 2, "unit": ""}``; all but ``part`` have defaults."""
+    known = {"energy": _ALWAYS_NAMED[0], "arc": _ALWAYS_NAMED[1], "distance": _ALWAYS_NAMED[2]}
+    for axis in axes:
+        record = getattr(axis.record, "name", None)
+        if record == "frame":
+            known.update(number="n{frame:05.0f}", time="t{elapsed:.1f}s")
+        else:
+            known.update({record if record in ("x", "y") else axis.name: t for t in _spec_name_tokens([axis])[len(_ALWAYS_NAMED):]})
+    if exposure is not None:
+        known["exposure"] = "{:g}s".format(exposure)
+    if part["part"] == "exposure" and part.get("each"):
+        known["exposure"] = "{exposure_set:.2f}s"
+    if part["part"] not in known:
+        raise ValueError("The name cannot show {}: the scan does not record it. It can show {}".format(part["part"], ", ".join(sorted(known))))
+    token = known[part["part"]]
+    found = re.match(r"^(.*)\{(\w+)(?::([^}]*))?\}(.*)$", token)
+    if not found:
+        return token
+    label, field, how, unit = found.groups()
+    how = "." + str(int(part["digits"])) + "f" if part.get("digits") is not None else how
+    return "{}{{{}{}}}{}".format(part.get("label", label), field, ":" + how if how else "", part.get("unit", unit))
 
 
 def _resolve_axis_context(spec):

@@ -402,3 +402,7 @@ def test_a_name_of_ones_own_still_tells_images_apart(sim, qmod):
     assert name(["ai{incident_angle:.2f}"], angles) == "film_ai{incident_angle:.2f}_"
     assert name(["{energy_energy:.0f}eV"], angles) == "film_{energy_energy:.0f}eV_n{image_number:05.0f}_"
     assert name([], angles) == "film_n{image_number:05.0f}_"
+    parts = [{"part": "incidence", "digits": 1}, "run2", {"part": "distance", "label": "d", "unit": ""}, {"part": "arc"}]
+    assert name(parts, angles) == "film_ai{incident_angle:.1f}_run2_d{pil2M_motor_z:.1f}_wa{waxs_arc:04.1f}_"
+    with pytest.raises(ValueError, match="cannot show phi"):
+        name([{"part": "phi"}], angles)
