@@ -952,7 +952,10 @@ def incidence_axis(th_axis, th0, incident_angles, *, settle=0.0, record_name="in
         # (bps.rd -> the readback) and adopt it as the zero.  This runs after the run's `align`
         # hook, so it captures the aligned theta -- not the nominal value from axis-build time.
         if state["zero"] is None:
-            state["zero"] = yield from bps.rd(th_axis)
+            zero = None
+            while zero is None:       # a read cut short by a suspension answers the default, and 0 would be believed
+                zero = yield from bps.rd(th_axis, default_value=None)
+            state["zero"] = zero
             yield from bps.mv(zero_sig, state["zero"])           # record the captured zero once
         yield from bps.mv(th_axis, state["zero"] + ai)
         # the recorded value (ai, the real incident angle) is set by ScanAxis.move_to via
