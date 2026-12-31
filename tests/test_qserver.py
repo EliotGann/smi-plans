@@ -372,3 +372,33 @@ def test_a_film_keeps_its_height_and_its_angle_returns(sim, qmod):
         axis = _compose.incidence_axis(piezo.th, None, [0.1, 0.2])
         sim.run(_compose.acquire("film", [qmod.resolve("pil2M")], [axis], spots=broken))
     assert piezo.th.position == pytest.approx(1.25)
+
+
+def test_each_arc_angle_has_its_own_exposure(sim, qmod, monkeypatch):
+    """The time is set after the move and recorded with every image."""
+    asked = []
+
+    def det_exposure_time(e, total=None):
+        asked.append(e)
+        yield from qmod.bps.null()
+    monkeypatch.setattr(qmod, "det_exposure_time", det_exposure_time)
+    spec = {"name": "S", "detectors": ["pil2M"], "reads": ["energy"], "exposure_s": 1,
+            "axes": [{"type": "motor", "name": "arc", "device": "waxs.arc", "values": [0, 20], "exposures": [0.5, 5]},
+                     {"type": "incidence", "values": [0.1, 0.2]}]}
+    result = sim.run(qmod.acquire_from_spec(spec))
+    events = [d["data"] for n, d in result.docs if n == "event" and "exposure_set" in d["data"]]
+    assert asked == [1, 0.5, 5] and [e["exposure_set"] for e in events] == [0.5, 0.5, 5, 5]
+    start = [d for n, d in result.docs if n == "start"][-1]
+    assert start["sample_name"].endswith("_{exposure_set:.2f}s_")
+    with pytest.raises(ValueError, match="one exposure time"):
+        sim.run(qmod.acquire_from_spec(dict(spec, axes=[dict(spec["axes"][0], exposures=[1])])))
+
+
+def test_a_name_of_ones_own_still_tells_images_apart(sim, qmod):
+    def name(tokens, *axes):
+        spec = {"name": "film", "detectors": ["pil2M"], "reads": ["energy"], "axes": list(axes), "name_tokens": tokens}
+        return [d for n, d in sim.run(qmod.acquire_from_spec(spec)).docs if n == "start"][-1]["sample_name"]
+    angles = {"type": "incidence", "values": [0.1, 0.2]}
+    assert name(["ai{incident_angle:.2f}"], angles) == "film_ai{incident_angle:.2f}_"
+    assert name(["{energy_energy:.0f}eV"], angles) == "film_{energy_energy:.0f}eV_n{image_number:05.0f}_"
+    assert name([], angles) == "film_n{image_number:05.0f}_"

@@ -293,7 +293,7 @@ def _spec_md(spec):
 
 
 def acquire_from_spec(spec):
-    """Queue-submittable :func:`acquire`: axes (also ``energy_path``, ``spots``, ``snake``, ``every``) from a JSON ``spec``, ONE sample.
+    """Queue-submittable :func:`acquire`: axes (also ``energy_path``, ``spots``, ``snake``, ``every``, ``exposures``, ``name_tokens``) from a JSON ``spec``, ONE sample.
 
     This is the general-purpose wrapper -- the same shape the GUI builder's ``ExperimentSpec``
     targets.  ``spec`` is a plain dict (JSON-serializable)::
@@ -327,6 +327,10 @@ def acquire_from_spec(spec):
     A fresh spot for every image of any combination of axes is ``"spots": {"x": [...], "y": [...], "center": [x, y]}``
     with one offset per image, and ``piezo_x`` and ``piezo_y`` in ``context``.  Without ``y`` only X moves.  ``"snake": true`` on an axis runs it
     backwards every other time, which saves the way back.
+
+    ``"exposures": [0.5, 5]`` on one axis gives each of its values its own exposure time, recorded as ``exposure_set``.
+    ``"name_tokens": ["{energy_energy:.1f}eV", "ai{incident_angle:.2f}"]`` replaces the fields of the file name; images
+    that it would not tell apart are numbered.
 
     Device references everywhere are **names**; they are resolved to live objects in the worker.
     ``align`` (a routine name) runs as the **pre-run** hook (before the run opens/stages -- the
@@ -372,10 +376,25 @@ def acquire_from_spec(spec):
                             y_motor=None if flat else context["piezo_y"], center=found["center"])
         reads += [context["piezo_x"], *([] if flat else [context["piezo_y"]])]
 
+    varied = [(a, s["exposures"]) for a, s in zip(axes, spec.get("axes", [])) if s.get("exposures")]
+    if varied:
+        if len(varied) > 1 or any(a.get("type") == "spatial" for a in spec["axes"][:-1]):
+            raise ValueError("Only one axis can have exposure times, and positions come last")
+        signal = Signal(name="exposure_set", value=float(exposure or 0))   # noqa: F821 (injected global)
+        _exposure_per_value(*varied[0], signal)
+        reads.append(signal)
     tokens = _spec_name_tokens(axes)
+    if spec.get("name_tokens") is not None:              # chosen by the user, in this order
+        tokens = [str(t) for t in spec["name_tokens"]]
+        shown = set(re.findall(r"\{(\w+)", " ".join(tokens)))
+        numbered = any(len(a.values) > 1 and not (_varied_fields(a) & shown) for a in axes)
+    else:
+        numbered = False
+        if varied:
+            tokens = [*(tokens or _ALWAYS_NAMED), "{exposure_set:.2f}s"]
     if tokens:  # the beamline cleans only names without fields
         name = re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9_.+-]", "_", name)).strip("_")
-    if any(len(set(a.values)) < len(a.values) for a in axes):  # such as a reference before and after
+    if numbered or any(len(set(a.values)) < len(a.values) for a in axes):  # such as a reference before and after
         number, visit = Signal(name="image_number", value=0), spots   # noqa: F821 (injected global)
 
         def spots():
@@ -383,7 +402,8 @@ def acquire_from_spec(spec):
             if visit is not None:
                 yield from visit()
         reads.append(number)
-        tokens = [*(tokens or _ALWAYS_NAMED), "n{image_number:05.0f}"]
+        chosen = tokens if spec.get("name_tokens") is not None else tokens or _ALWAYS_NAMED
+        tokens = [*chosen, "n{image_number:05.0f}"]
 
     if exposure is not None:
         yield from det_exposure_time(exposure, exposure)            # noqa: F821 (injected global)
@@ -398,6 +418,37 @@ def acquire_from_spec(spec):
 _ALWAYS_NAMED = ("{energy_energy:.2f}eV", "wa{waxs_arc:04.1f}", "sdd{pil2M_motor_z:.1f}mm")
 _NAMED = {"incident_angle": "ai{incident_angle:.3f}", "x": "x{x:.0f}", "y": "y{y:.0f}", "frame": "n{frame:05.0f}_t{elapsed:.1f}s",
           "potential_v": "{potential_v:.3f}V", "rh": "rh{rh:.0f}"}
+
+
+def _varied_fields(axis):
+    """The recorded fields of which one must be in a name for it to show this axis."""
+    record = getattr(axis.record, "name", None)
+    if axis.name == "energy":
+        return {"energy_energy", "energy_set"}
+    if axis.name == "arc":
+        return {"waxs_arc"}
+    if axis.name == "temperature":
+        return {axis.reads[0].name}
+    if record == "frame":
+        return {"frame", "elapsed"}
+    if record is not None:
+        return {record}
+    return set(axis.device.describe()) if axis.device is not None else set()
+
+
+def _exposure_per_value(axis, exposures, signal):
+    """After each move of ``axis``, set the exposure that belongs to that value and record it in ``signal``."""
+    if len(exposures) != len(axis.values) or not all(isinstance(e, (int, float)) and 0 < e <= 3600 for e in exposures):
+        raise ValueError("Give one exposure time above 0 s for each value of {}".format(axis.name))
+    times, move = dict(zip(axis.values, exposures)), axis.move_to
+    if len(times) != len(set(zip(axis.values, exposures))):
+        raise ValueError("The same value of {} has two exposure times".format(axis.name))
+
+    def _move(value):
+        yield from move(value)
+        yield from det_exposure_time(times[value], times[value])      # noqa: F821 (injected global)
+        yield from bps.mv(signal, times[value])                       # noqa: F821
+    axis.move_to = _move
 
 
 def _spec_name_tokens(axes):
